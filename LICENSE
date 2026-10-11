@@ -39,5 +39,6 @@ which is distributed under its own license:
   its own license as noted in the voice's model card.
   https://huggingface.co/rhasspy/piper-voices
 
-The Piper engine and voices are downloaded at install time and invoked as
-separate processes; they are not linked into this software.
+The Piper engine and voices are downloaded as checksum-verified runtime assets
+under Homebridge storage and invoked as separate processes; they are not linked
+into this software.

@@ -7,9 +7,18 @@ const {
   buildSoundboardInputs,
   setupSoundboardAccessory,
 } = require("./lib/soundboard");
-
-const PLUGIN_NAME = "homebridge-pipo-speak";
-const PLATFORM_NAME = "PipoSpeak";
+const {
+  PRODUCT_NAME,
+  PLUGIN_NAME,
+  PLATFORM_NAME,
+  SLUG,
+  PRIMARY_SOUNDBOARD_ID,
+  buttonUuidSeed,
+  soundboardUuidSeed,
+  envName,
+} = require("./lib/identity");
+const { ensureStorageLayout } = require("./lib/storage");
+const { RuntimeAssets } = require("./lib/runtime-assets");
 
 let Service;
 let Characteristic;
@@ -17,15 +26,16 @@ let Characteristic;
 module.exports = (api) => {
   Service = api.hap.Service;
   Characteristic = api.hap.Characteristic;
-  api.registerPlatform(PLUGIN_NAME, PLATFORM_NAME, PipoSpeakPlatform);
+  api.registerPlatform(PLUGIN_NAME, PLATFORM_NAME, HomePodSpeakPlatform);
 };
 
-class PipoSpeakPlatform {
+class HomePodSpeakPlatform {
   constructor(log, config, api) {
     this.log = log;
     this.config = config || {};
     this.api = api;
     this.accessories = [];
+    this.storage = ensureStorageLayout(this.api.user.storagePath());
 
     this.buttons = Array.isArray(this.config.buttons)
       ? this.config.buttons
@@ -42,6 +52,13 @@ class PipoSpeakPlatform {
       (warmSoundboard && warmSoundboard.config.atvId) ||
       this.soundboard.atvId;
 
+    this.assets = new RuntimeAssets({
+      log: this.log,
+      piperDir: this.storage.piper,
+      voicesDir: this.storage.voices,
+      tmpDir: this.storage.tmp,
+    });
+
     this.speaker = new Speaker({
       log,
       voice: this.config.voice,
@@ -56,13 +73,20 @@ class PipoSpeakPlatform {
       piperThreads: this.config.piperThreads,
       playback: this.config.playback || "auto",
       homepodRadioPlayBase: this.config.homepodRadioPlayBase,
-      mediaPath: this.config.mediaPath,
+      mediaPath: this.config.mediaPath || this.storage.media,
       atvId: defaultAtvId,
       chimeFile: this.config.chimeFile,
       restoreVolume: this.config.restoreVolume === true,
       cacheEnabled: this.config.cacheEnabled !== false,
       cacheMaxEntries: this.config.cacheMaxEntries,
-      cacheDir: this.config.cacheDir,
+      cacheDir:
+        this.config.cacheDir ||
+        process.env[envName("CACHE_DIR")] ||
+        this.storage.cache,
+      piperDir: this.storage.piper,
+      voicesDir: this.storage.voices,
+      tmpDir: this.storage.tmp,
+      assets: this.assets,
       azure: this.config.azure,
       warmConnection: !!warmSoundboard && !!defaultAtvId,
     });
@@ -70,6 +94,7 @@ class PipoSpeakPlatform {
     this.httpServer = null;
 
     this.api.on("didFinishLaunching", () => {
+      this.prepareRuntimeAssets();
       this.discoverButtons();
       this.maybeStartHttp();
       this.maybePreRender();
@@ -86,6 +111,15 @@ class PipoSpeakPlatform {
     });
   }
 
+  prepareRuntimeAssets() {
+    this.assets.prepare(this.speaker.voice).catch((error) => {
+      this.log.warn(
+        `${SLUG}: offline speech assets are unavailable (${error.message}); ` +
+          "Azure speech can continue when configured.",
+      );
+    });
+  }
+
   // Restore cached accessories on startup.
   configureAccessory(accessory) {
     this.accessories.push(accessory);
@@ -94,7 +128,11 @@ class PipoSpeakPlatform {
   _soundboardConfigs() {
     const soundboards = [];
     if (this.soundboard && typeof this.soundboard === "object") {
-      soundboards.push({ config: this.soundboard, legacyUuid: true, index: 0 });
+      soundboards.push({
+        config: this.soundboard,
+        defaultId: PRIMARY_SOUNDBOARD_ID,
+        index: 0,
+      });
     }
     const extraSoundboards = Array.isArray(this.config.soundboards)
       ? this.config.soundboards
@@ -102,7 +140,11 @@ class PipoSpeakPlatform {
     for (let index = 0; index < extraSoundboards.length; index++) {
       const config = extraSoundboards[index];
       if (config && typeof config === "object") {
-        soundboards.push({ config, legacyUuid: false, index: index + 1 });
+        soundboards.push({
+          config,
+          defaultId: `additional-${index + 1}`,
+          index: index + 1,
+        });
       }
     }
     return soundboards;
@@ -131,14 +173,12 @@ class PipoSpeakPlatform {
   discoverButtons() {
     const valid = this.buttons.filter((b) => b && b.name && b.phrase);
     if (valid.length === 0) {
-      this.log.warn("pipo-speak: no phrase buttons configured.");
+      this.log.warn(`${SLUG}: no phrase buttons configured.`);
     }
 
     const wantedUuids = new Set();
     for (const button of valid) {
-      const uuid = this.api.hap.uuid.generate(
-        `${PLATFORM_NAME}:${button.name}`,
-      );
+      const uuid = this.api.hap.uuid.generate(buttonUuidSeed(button.name));
       wantedUuids.add(uuid);
       let accessory = this.accessories.find((a) => a.UUID === uuid);
       if (accessory) {
@@ -153,7 +193,7 @@ class PipoSpeakPlatform {
           accessory,
         ]);
         this.accessories.push(accessory);
-        this.log.info(`pipo-speak: added button "${button.name}"`);
+        this.log.info(`${SLUG}: added button "${button.name}"`);
       }
     }
 
@@ -165,7 +205,7 @@ class PipoSpeakPlatform {
         wantedUuids.has(a.UUID),
       );
       for (const a of stale) {
-        this.log.info(`pipo-speak: removed stale button "${a.displayName}"`);
+        this.log.info(`${SLUG}: removed stale button "${a.displayName}"`);
       }
     }
   }
@@ -175,7 +215,7 @@ class PipoSpeakPlatform {
       accessory.getService(Service.AccessoryInformation) ||
       accessory.addService(Service.AccessoryInformation);
     info
-      .setCharacteristic(Characteristic.Manufacturer, "Pipo Speak")
+      .setCharacteristic(Characteristic.Manufacturer, PRODUCT_NAME)
       .setCharacteristic(Characteristic.Model, "Phrase Button")
       .setCharacteristic(
         Characteristic.SerialNumber,
@@ -206,7 +246,7 @@ class PipoSpeakPlatform {
         .then((result) => {
           if (result.code !== 200) {
             this.log.warn(
-              `pipo-speak: "${current.name}" -> ${result.code} ${result.message}`,
+              `${SLUG}: "${current.name}" -> ${result.code} ${result.message}`,
             );
           }
         });
@@ -247,7 +287,7 @@ class PipoSpeakPlatform {
       return;
     }
     this.log.info(
-      `pipo-speak: pre-rendering ${valid.length} phrase(s) in the background...`,
+      `${SLUG}: pre-rendering ${valid.length} phrase(s) in the background...`,
     );
     (async () => {
       for (const button of valid) {
@@ -257,11 +297,11 @@ class PipoSpeakPlatform {
         );
         if (result.code !== 200) {
           this.log.warn(
-            `pipo-speak: pre-render "${button.name}" -> ${result.code} ${result.message}`,
+            `${SLUG}: pre-render "${button.name}" -> ${result.code} ${result.message}`,
           );
         }
       }
-      this.log.info("pipo-speak: pre-render complete.");
+      this.log.info(`${SLUG}: pre-render complete.`);
     })();
   }
 
@@ -285,7 +325,7 @@ class PipoSpeakPlatform {
     const folder = sb.sourceFolder;
     if (!folder) {
       this.log.warn(
-        "pipo-speak: soundboard enabled but no source folder set; skipping.",
+        `${SLUG}: soundboard enabled but no source folder set; skipping.`,
       );
       return;
     }
@@ -305,27 +345,24 @@ class PipoSpeakPlatform {
       sounds = scanSounds(folder, { maxSounds, soundFiles });
     } catch (err) {
       this.log.error(
-        `pipo-speak: soundboard scan of "${folder}" failed (${err.message}).`,
+        `${SLUG}: soundboard scan of "${folder}" failed (${err.message}).`,
       );
       return;
     }
     if (sounds.length === 0) {
       this.log.warn(
-        `pipo-speak: soundboard found no ${sourceDescription}; skipping.`,
+        `${SLUG}: soundboard found no ${sourceDescription}; skipping.`,
       );
       return;
     }
     this.log.info(
-      `pipo-speak: soundboard "${name}" found ${sounds.length} ${sourceDescription}.`,
+      `${SLUG}: soundboard "${name}" found ${sounds.length} ${sourceDescription}.`,
     );
 
     const inputs = buildSoundboardInputs(sounds);
 
-    const identity = (sb.id && String(sb.id).trim()) || name;
-    const uuidSeed = soundboard.legacyUuid
-      ? `${PLATFORM_NAME}:soundboard`
-      : `${PLATFORM_NAME}:soundboard:${identity}`;
-    const uuid = this.api.hap.uuid.generate(uuidSeed);
+    const stableId = (sb.id && String(sb.id).trim()) || soundboard.defaultId;
+    const uuid = this.api.hap.uuid.generate(soundboardUuidSeed(stableId));
     const accessory = new this.api.platformAccessory(
       name,
       uuid,
@@ -351,7 +388,7 @@ class PipoSpeakPlatform {
         this.speaker.playFile(filePath, opts).then((result) => {
           if (result.code !== 200) {
             this.log.warn(
-              `pipo-speak: soundboard "${input.name}" -> ${result.code} ${result.message}`,
+              `${SLUG}: soundboard "${input.name}" -> ${result.code} ${result.message}`,
             );
           }
         });
@@ -361,7 +398,7 @@ class PipoSpeakPlatform {
     // A Television must be published outside the bridge (one TV per bridge).
     this.api.publishExternalAccessories(PLUGIN_NAME, [accessory]);
     this.log.info(
-      `pipo-speak: soundboard "${name}" published with ${inputs.length - 1} input(s) + None.`,
+      `${SLUG}: soundboard "${name}" published with ${inputs.length - 1} input(s) + None.`,
     );
   }
 }

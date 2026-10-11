@@ -1,333 +1,328 @@
-<span align="center">
+# HomePod Speak
 
-# HomePod Say Anything
+[![CI](https://github.com/bigbadcapers/homebridge-homepod-speak/actions/workflows/ci.yml/badge.svg)](https://github.com/bigbadcapers/homebridge-homepod-speak/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/homebridge-homepod-speak.svg)](https://www.npmjs.com/package/homebridge-homepod-speak)
+[![Node.js](https://img.shields.io/badge/Node.js-22%20%7C%2024-339933)](https://nodejs.org/)
+[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-</span>
+Text-to-speech announcements and soundboards for HomePod.
 
-<p align="center">
-  <a href="https://github.com/homebridge/homebridge"><img src="https://img.shields.io/badge/homebridge-plugin-blueviolet" alt="homebridge plugin" /></a>
-  <img src="https://img.shields.io/badge/homebridge_v2.0-ready-4CAF50" alt="homebridge v2 ready" />
-  <img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license" />
-  <img src="https://img.shields.io/badge/dependencies-0_npm-success" alt="zero npm dependencies" />
-</p>
+HomePod Speak creates momentary phrase switches in Apple Home, accepts optional
+speech requests from a small LAN API, and publishes audio folders as HomeKit
+Television soundboards. It renders speech with Azure AI Speech when configured
+and falls back to a checksum-verified offline Piper voice.
 
-> **`homebridge-pipo-speak`** — speak short text phrases on your HomePod (or any
-> AirPlay speaker) from HomeKit.
+## Features
 
-Each phrase you configure shows up in the Home app as a **momentary switch** —
-flip it on and the phrase is spoken, then it resets itself. Optionally, expose a
-small **LAN HTTP endpoint** so other devices on your network can speak arbitrary
-text.
-
-Speech is synthesized **fully offline** with a bundled [Piper](https://github.com/rhasspy/piper)
-voice — nothing is sent to the cloud, and there is no compiler or Python
-dependency to install. The Piper engine and the default voice are downloaded
-automatically on `npm install` (the same self-contained approach used by
-`ffmpeg-for-homebridge`); any **other** voice you pick in the UI is fetched
-automatically the first time it speaks.
-
-## Installation
-
-Install through the **Homebridge UI** (search for "HomePod Say Anything"), or
-from the command line:
-
-```bash
-npm install -g homebridge-pipo-speak
-```
-
-On install, a `postinstall` step downloads the prebuilt Piper engine and a
-default voice into the plugin's `vendor/` folder. No build tools, Python, or
-compiler are required. If your machine has no network access during install,
-pre-stage `vendor/` yourself and set `PIPO_SPEAK_SKIP_DOWNLOAD=1` (see
-[Environment overrides](#environment-overrides)).
-
-## Why a separate engine instead of in-process TTS?
-
-On memory-constrained boards (e.g. a 512 MB Raspberry Pi) loading a neural TTS
-model inside the Homebridge process can exhaust RAM and trigger a watchdog
-reboot. This plugin instead spawns Piper as a **short-lived external process**
-that exits after each clip, so its memory is fully reclaimed. It also:
-
-- runs **one synthesis at a time** (serialized),
-- **refuses** to start when free RAM is below a configurable floor
-  (`minAvailableMb`) instead of risking an out-of-memory reboot,
-- paces successive utterances with a **cooldown**,
-- lowers CPU/IO priority (`nice`/`ionice`) and caps glibc arenas
-  (`MALLOC_ARENA_MAX=2`) while Piper runs.
+- Phrase switches with per-button voice, speed, volume, and HomePod routing.
+- Azure AI Speech voices with automatic offline Piper fallback.
+- Persistent, quality-aware WAV caching and optional startup pre-rendering.
+- A memory gate, serialized synthesis, and cooldowns for constrained hosts.
+- Optional authenticated `POST /speak` endpoint and open `GET /healthz` probe.
+- One or more external HomeKit Television soundboards for existing audio files.
+- HomePod Radio playback with direct pyatv fallback.
+- Zero npm runtime dependencies and no install-time downloads or system changes.
 
 ## Requirements
 
-- **Node 18+** and Homebridge 1.6+ (or 2.0 beta).
-- A way to play audio on the target speaker — either:
-  - **homebridge-homepod-radio** installed (the plugin auto-uses its `/play`
-    route — the recommended, low-latency path), **or**
-  - **pyatv** (`atvremote`) on the PATH for direct streaming.
-- `tar` on the PATH (used once, during install, to unpack Piper). Standard on
-  Linux and macOS.
+- Homebridge `1.8.0` or later, or a Homebridge `2.0` beta.
+- Node.js `22` or `24`.
+- A HomePod reachable through one of these playback paths:
+  - [homebridge-homepod-radio](https://www.npmjs.com/package/homebridge-homepod-radio),
+    recommended for lower-latency playback; or
+  - [pyatv](https://pyatv.dev/) with `atvremote` on `PATH` and the HomePod device
+    ID in `atvId`.
+- `tar` on `PATH` when HomePod Speak prepares its managed Piper engine.
+- `ffmpeg` on `PATH` only when a soundboard contains AIFF files.
 
-Prebuilt Piper binaries are downloaded for Linux (x86_64 / aarch64 / armv7l) and
-macOS (x64 / arm64). On other platforms, point `PIPO_SPEAK_PIPER_BIN` at an
-existing Piper binary.
+Automatic Piper preparation supports Linux on `x64`, `arm64`, and `arm`, plus
+macOS on `x64` and `arm64`. On another platform, configure a compatible local
+binary with `HOMEPOD_SPEAK_PIPER_BIN`. Azure speech can continue without an
+offline engine when runtime preparation is unavailable.
 
-## Configuration
+## Installation
 
-Use the Homebridge UI (Config UI X) — the form is self-describing. Minimal JSON
-example:
+Install **HomePod Speak** from the Homebridge UI, or install it globally:
+
+```bash
+npm install -g homebridge-homepod-speak
+```
+
+Installation performs no downloads. After Homebridge starts, the plugin
+asynchronously prepares its pinned Piper engine and selected local voice under
+Homebridge storage. Every downloaded asset is HTTPS-only and SHA-256 verified
+before it replaces a managed file. A preparation failure is logged without
+crashing Homebridge.
+
+## Quick Start
+
+Add a platform in the Homebridge UI or use this minimal configuration:
 
 ```json
 {
-  "platforms": [
+  "platform": "HomePodSpeak",
+  "name": "HomePod Speak",
+  "playback": "auto",
+  "defaultVolume": 75,
+  "buttons": [
     {
-      "platform": "PipoSpeak",
-      "name": "Pipo Speak",
-      "defaultVolume": 75,
-      "speed": 1.0,
-      "playback": "auto",
-      "cacheEnabled": true,
-      "buttons": [
-        { "name": "Dinner", "phrase": "Dinner is ready, come to the kitchen." },
-        {
-          "name": "Leaving",
-          "phrase": "Leaving in five minutes.",
-          "volumeOverride": true,
-          "volume": 60
-        }
-      ]
+      "name": "Dinner",
+      "phrase": "Dinner is ready."
+    },
+    {
+      "name": "Leaving",
+      "phrase": "Leaving in five minutes.",
+      "volumeOverride": true,
+      "volume": 60
     }
   ]
 }
 ```
 
-### Playback target
+Each valid button appears as a switch. Turning it on queues the phrase and the
+switch returns to off automatically.
 
-- `auto` (default): use the homepod-radio `/play` route if its media directory
-  exists, otherwise fall back to pyatv.
-- `homepod-radio`: always use the `/play` route
-  (`homepodRadioPlayBase`, default `http://127.0.0.1:7654/play`); the WAV is
-  written into `mediaPath` (default `/var/www/tones`) first.
-- `pyatv`: stream directly with `atvremote --id <atvId> stream_file=...`.
-  Requires `atvId` (from `atvremote scan`).
+## Speech Voices
 
-> **Media-directory permissions (homepod-radio path).** Homebridge usually runs
-> as a dedicated `homebridge` user, which must be able to **write** into
-> `mediaPath`. If that directory is owned by another user/group (a common
-> homepod-radio setup writes to `/var/www/tones` owned by your login user), add
-> the Homebridge user to the owning group once, e.g.
-> `sudo usermod -aG <owner-group> homebridge && sudo systemctl restart homebridge`.
-> Without write access the plugin logs `EACCES` and falls back to pyatv.
+The default voice is `piper:en_US-lessac-low`. The Homebridge UI offers several
+verified local Piper voices and curated Azure voices. A button can use the
+platform default or request a specific provider-qualified voice.
 
-### Per-phrase volume
-
-Each phrase plays at the **Default Volume** unless you tick **Override volume
-for this phrase** on that button and set a specific value. (In raw JSON, a
-button with a `volume` but no `volumeOverride` is still honored, for backward
-compatibility.)
-
-### Per-phrase voice, speed, and speaker
-
-Each button can optionally override the global voice, speed, or target speaker
-for that one phrase — handy for multi-room announcements or giving a particular
-alert its own voice:
-
-- **Voice** — any bundled/downloadable Piper voice (downloaded on first use).
-  Blank = the default voice.
-- **Speed** — `0.5`–`2.0` (1.0 = normal, 2.0 = twice as fast). Blank = default.
-- **Speaker** — a pyatv device ID to play just this phrase on a specific
-  speaker/room. Blank = the default playback target.
-
-### Speech speed
-
-The global **Default Speech Speed** (`speed`, default `1.0`) sets how fast every
-phrase is spoken (`2.0` = twice as fast, `0.5` = half speed); a button's own
-speed overrides it.
-
-### Attention chime
-
-Set **Attention Chime** (`chimeFile`) to the absolute path of a short WAV and it
-is played immediately before every phrase — a quick "ding" to get attention.
-
-### Azure cloud voice (high quality)
-
-By default speech is synthesized offline with Piper. For a noticeably richer,
-more natural voice you can optionally switch to **Azure AI Speech** in the
-**Azure Cloud Voice** section of the UI (or an `azure` block in `config.json`):
-
-```json
-"azure": {
-  "enabled": true,
-  "region": "eastus",
-  "key": "<your Azure Speech key>",
-  "voice": "en-US-Ava:DragonHDLatestNeural"
-}
-```
-
-- **`enabled`** — toggle. When on, Azure is the preferred renderer. If a cloud
-  request fails, the plugin logs a warning and renders that phrase with the
-  configured Piper voice.
-- **`region` / `key`** — from an Azure AI Speech resource. The **free F0 tier**
-  (0.5M characters/month) is plenty for a phrase library. Instead of putting the
-  key in `config.json`, you can leave it blank and set the
-  `PIPO_SPEAK_AZURE_KEY` environment variable on the Homebridge service.
-- **`voice`** — a curated list of high-quality voices. The **Dragon HD** voices
-  (Ava/Andrew/Emma/Brian) sound the most natural and infer emotion from the
-  text; Aria/Jenny are standard neural voices.
-
-This is **safe on low-memory boards**: an Azure render is just an HTTPS request
-that writes a WAV (24 kHz mono PCM, the same shape Piper produces), so it does
-**not** load a model into RAM and the memory gate that protects Piper does not
-apply. Rendered phrases go into the same on-disk cache. A stored Azure rendering
-is replayed even when the key, network, or live endpoint is unavailable. If only
-a Piper rendering exists while Azure is available, playback uses Piper
-immediately and schedules one deduplicated Azure render in the background; a
-successful result becomes the preferred variant for the next request. Failed
-upgrades leave the verified Piper fallback untouched.
-
-### Phrase cache & pre-render
-
-Synthesized phrases are **cached to disk** by default (`cacheEnabled`). Each
-normalized text + speed request has one small manifest listing every available
-provider/voice artifact. Lookup reads that manifest directly and selects the
-highest-quality valid WAV without contacting its provider. Azure and Piper use
-the same generation, atomic storage, selection, eviction, and cleanup pipeline.
-This removes the on-demand Piper run (and its memory spike) from the common path
-— the memory gate then only ever gates a genuine first-time synth. The cache
-holds up to `cacheMaxEntries` clips (default 64, oldest evicted first).
-Set `cacheDir` to a Homebridge-writable directory outside the installed package
-(for example `/var/lib/homebridge/pipo-speak-cache`) so artifacts and quality
-metadata survive npm/plugin upgrades. `PIPO_SPEAK_CACHE_DIR` is the equivalent
-environment override.
-
-Turn on **Pre-render phrases on startup** (`preRender`) to synthesize and cache
-every button phrase once, in the background, right after Homebridge starts — so
-even the first press is instant. Pre-rendering is paced through the same
-serialized, memory-gated queue, so it won't overwhelm a small board.
-
-### Optional LAN HTTP endpoint
-
-Off by default. When `enableHttp` is on, the plugin listens on `httpPort`
-(default `8095`):
-
-```
-POST /say            body = text (text/plain, or form text=)
-GET  /say?text=...   convenience for quick tests
-GET  /healthz        liveness + status JSON (never requires a token)
-Optional ?volume=NN  overrides the default volume for one request
-```
-
-By default there is **no authentication** — only enable it on a trusted LAN.
-For a little hardening, set **HTTP Access Token** (`httpToken`): every `/say`
-request must then present it via `?token=`, an `Authorization: Bearer <token>`
-header, or `X-Auth-Token`. `/healthz` stays open so uptime probes don't need the
-secret.
-
-## Soundboard (HomeKit Television)
-
-An optional **Soundboard** exposes a HomeKit **Television** accessory whose
-"inputs" are audio files you already have on the Pi. Picking an input plays that
-sound on the **same speaker** the plugin speaks through — no synthesis, it just
-streams the file.
-
-How it works:
-
-- Point it at a **source folder** on the Pi. On startup the plugin scans that
-  folder **depth-first** and takes the first **N** playable audio files
-  (`.wav .mp3 .m4a .aac .flac .ogg .opus .aiff .wma`, up to 10).
-- It publishes a Television named after `soundboard.name` (default
-  `Soundboard`). Its inputs are **`None`** (identifier 0, a no-op resting state)
-  followed by one input per sound.
-- Selecting any non-`None` input plays that file, then the input snaps back to
-  `None` so you can fire the **same** sound again (momentary, like the phrase
-  buttons).
-
-Because HomeKit only surfaces **one Television per bridge**, the soundboard is
-published as an **external accessory** — add it in the Home app with the **same
-setup code as the bridge**.
-
-| Option                    | Default      | Meaning                                                                |
-| ------------------------- | ------------ | ---------------------------------------------------------------------- |
-| `soundboard.enabled`      | `false`      | Turn the soundboard on.                                                |
-| `soundboard.name`         | `Soundboard` | Name of the Television in the Home app.                                |
-| `soundboard.sourceFolder` | —            | Absolute path to the folder scanned for sounds.                        |
-| `soundboard.maxSounds`    | 10           | How many sounds to expose as inputs (1–10), plus the synthetic `None`. |
-| `soundboard.volume`       | (default)    | Optional volume (0–100) for soundboard playback.                       |
-| `soundboard.atvId`        | (default)    | Optional pyatv device ID to play the soundboard on a specific speaker. |
+To enable Azure AI Speech:
 
 ```json
 {
-  "platform": "PipoSpeak",
+  "voice": "azure:en-US-Ava:DragonHDLatestNeural",
+  "azure": {
+    "enabled": true,
+    "region": "eastus",
+    "key": "<speech-resource-key>"
+  }
+}
+```
+
+For better secret isolation, omit `azure.key` and set
+`HOMEPOD_SPEAK_AZURE_KEY` in the Homebridge service environment. When the
+requested Azure voice cannot render, HomePod Speak logs the failure and tries
+the configured local voice. A local cache hit does not contact a speech
+provider.
+
+Speech speed ranges from `0.5` to `2.0`, where `1.0` is normal speed. Each
+button can independently override `voice`, `speed`, `volume`, and `atvId`.
+
+## Playback
+
+`playback: "auto"` first publishes the generated clip to `mediaPath` and calls
+the HomePod Radio `/play` endpoint. If that path fails, it tries pyatv. Configure
+HomePod Radio to serve the same media directory; the HomePod Speak default is:
+
+```text
+<Homebridge storage>/homepod-speak/media
+```
+
+On the standard Homebridge image this is normally
+`/var/lib/homebridge/homepod-speak/media`. Both services must be able to access
+that directory.
+
+Set `playback: "pyatv"` and provide `atvId` to bypass HomePod Radio. Find the
+identifier with `atvremote scan`. Direct playback can optionally restore the
+previous HomePod volume after an announcement.
+
+## Phrase Cache
+
+Caching is enabled by default. HomePod Speak stores separate provider and voice
+variants for each normalized phrase and speed, then reuses the matching cached
+WAV on later requests. Azure results have a higher quality rank than Piper
+results without allowing one explicitly selected voice to masquerade as
+another.
+
+Set `preRender: true` to prepare configured button phrases after startup. The
+same serialized queue and memory gate used for live requests protect this work.
+`cacheMaxEntries` defaults to `64`; raise it before pre-rendering a larger
+library.
+
+## LAN API
+
+The HTTP server is disabled by default. Enable it only on a trusted network:
+
+```json
+{
+  "enableHttp": true,
+  "httpPort": 8095,
+  "httpToken": "<long-random-token>"
+}
+```
+
+Speak plain text:
+
+```bash
+curl --fail \
+  --request POST \
+  --header "Authorization: Bearer <token>" \
+  --header "Content-Type: text/plain" \
+  --data-binary "Dinner is ready." \
+  "http://homebridge.local:8095/speak?volume=70"
+```
+
+Form bodies are also accepted with a `text` or `message` field and optional
+`volume`. Authentication is accepted only through `Authorization: Bearer` or
+`X-Auth-Token`; secrets in query strings are rejected. `GET /healthz` remains
+open and reports renderer, memory-gate, and cache status.
+
+The endpoint has no TLS and binds to `0.0.0.0` by default. Use `httpBind` in raw
+configuration to restrict the listener, and use host firewall rules or a
+trusted reverse proxy when the network is not fully trusted.
+
+## Soundboards
+
+A soundboard publishes an external HomeKit Television whose inputs represent
+audio files. Selecting an input queues that file through the same playback path
+as speech and returns the input to `None` so it can be selected again.
+
+```json
+{
   "soundboard": {
     "enabled": true,
     "name": "Soundboard",
-    "sourceFolder": "/var/www/tones/sample-gallery",
+    "sourceFolder": "/var/lib/homebridge/homepod-speak/media",
     "maxSounds": 10,
     "volume": 60
   }
 }
 ```
 
-## Advanced / memory safety
+HomeKit allows only one Television per bridge, so each soundboard is published
+as an external accessory. In Apple Home, choose **Add Accessory**, select the
+soundboard under **More Options**, and use the Homebridge setup code. Additional
+soundboards can be configured in `soundboards`; give each one a stable `id` so
+its HomeKit identity survives display-name or ordering changes.
 
-| Option            | Default          | Meaning                                                                              |
-| ----------------- | ---------------- | ------------------------------------------------------------------------------------ |
-| `cacheEnabled`    | `true`           | Replay repeated phrases from a cached WAV instead of re-synthesizing.                |
-| `cacheMaxEntries` | 64               | Max cached phrase WAVs kept on disk (oldest evicted first).                          |
-| `cacheDir`        | `vendor/cache/`  | Optional persistent cache directory outside the installed package.                   |
-| `preRender`       | `false`          | Synthesize + cache every button phrase at startup, in the background.                |
-| `restoreVolume`   | `false`          | pyatv only: restore the speaker's prior volume after an announcement.                |
-| `maxChars`        | 600              | Truncate longer utterances.                                                          |
-| `minAvailableMb`  | 90               | Refuse to synthesize below this much free RAM (0 = off; cache hits are never gated). |
-| `cooldownSeconds` | 4                | Settle time after each utterance.                                                    |
-| `piperThreads`    | (engine default) | Cap Piper threads; set `1` on low-RAM single-core boards.                            |
+Supported source extensions are `.wav`, `.mp3`, `.m4a`, `.aac`, `.flac`,
+`.ogg`, `.opus`, `.aif`, `.aiff`, and `.wma`. Playback format support ultimately
+depends on the selected backend. AIFF files are normalized with `ffmpeg`.
 
-## Environment overrides
+## Configuration Reference
 
-- `PIPO_SPEAK_PIPER_BIN` — use an existing Piper binary instead of the bundled one.
-- `PIPO_SPEAK_VOICE_FILE` — absolute path to a `.onnx` voice to use.
-- `PIPO_SPEAK_VOICE` — voice key to download (default `en_US-lessac-low`).
-- `PIPO_SPEAK_SKIP_DOWNLOAD=1` — skip the postinstall download (pre-staged
-  `vendor/`).
-- `PIPO_SPEAK_CACHE_DIR` — override where cached phrase WAVs are stored
-  (default: `vendor/cache/`).
-- `PIPO_SPEAK_AZURE_KEY` — Azure Speech key for the cloud voice, as an
-  alternative to putting it in `config.json` (see **Azure cloud voice** above).
+| Setting           | Default                  | Purpose                                                  |
+| ----------------- | ------------------------ | -------------------------------------------------------- |
+| `buttons`         | `[]`                     | Phrase switches exposed through HomeKit.                 |
+| `voice`           | `piper:en_US-lessac-low` | Default provider-qualified voice.                        |
+| `defaultVolume`   | `75`                     | Playback volume from `0` to `100`.                       |
+| `speed`           | `1.0`                    | Default speech speed from `0.5` to `2.0`.                |
+| `playback`        | `auto`                   | HomePod Radio with pyatv fallback, or direct `pyatv`.    |
+| `atvId`           | none                     | pyatv HomePod device ID.                                 |
+| `chimeFile`       | none                     | Optional WAV played before each phrase.                  |
+| `cacheEnabled`    | `true`                   | Reuse synthesized WAV files.                             |
+| `cacheMaxEntries` | `64`                     | Maximum cached WAV variants.                             |
+| `cacheDir`        | managed storage          | Optional absolute cache override.                        |
+| `preRender`       | `false`                  | Prepare button phrases after startup.                    |
+| `maxChars`        | `600`                    | Maximum characters accepted per utterance.               |
+| `minAvailableMb`  | `90`                     | Refuse new Piper synthesis below this free-memory floor. |
+| `cooldownSeconds` | `4`                      | Pause after each queued operation.                       |
+| `piperThreads`    | engine default           | Optional Piper worker-thread cap.                        |
+| `enableHttp`      | `false`                  | Enable `POST /speak` and `GET /healthz`.                 |
+| `httpPort`        | `8095`                   | LAN API port.                                            |
+| `httpToken`       | none                     | Optional header token for `POST /speak`.                 |
+| `soundboard`      | disabled                 | Primary external Television soundboard.                  |
+| `soundboards`     | `[]`                     | Additional external Television soundboards.              |
+
+The Homebridge UI exposes the commonly used settings and their nested fields.
+Advanced raw configuration also accepts `mediaPath`, `homepodRadioPlayBase`,
+and `httpBind`.
+
+## Storage and Overrides
+
+All plugin-owned writable data defaults to Homebridge storage:
+
+```text
+homepod-speak/
+  cache/
+  media/
+  piper/
+  tmp/
+  voices/
+```
+
+These optional environment variables are supported:
+
+| Variable                   | Purpose                               |
+| -------------------------- | ------------------------------------- |
+| `HOMEPOD_SPEAK_AZURE_KEY`  | Azure AI Speech subscription key.     |
+| `HOMEPOD_SPEAK_PIPER_BIN`  | Existing compatible Piper executable. |
+| `HOMEPOD_SPEAK_VOICE_FILE` | Existing Piper `.onnx` model.         |
+| `HOMEPOD_SPEAK_CACHE_DIR`  | Absolute persistent cache override.   |
+
+Explicit binary and model overrides are read in place and are never modified.
+
+## Security and Privacy
+
+- HomePod Speak contains no analytics, telemetry, advertising, or remote-control
+  service.
+- Piper synthesis stays on the Homebridge host. First use may download pinned
+  engine and voice assets from GitHub and Hugging Face.
+- When Azure is enabled, phrase text is sent to the configured Azure AI Speech
+  regional endpoint for synthesis.
+- Generated speech, cache metadata, and runtime assets remain on local storage
+  until the Homebridge administrator removes them.
+- The optional LAN endpoint is unauthenticated unless `httpToken` is set. It is
+  not intended to be exposed directly to the internet.
+- `GET /healthz` is intentionally unauthenticated and exposes basic operational
+  status, including available memory and cache size.
+
+Report security issues privately as described in [SECURITY.md](SECURITY.md).
+
+## Troubleshooting
+
+**A request reports low memory**
+
+Piper synthesis was refused before launch. Wait for memory pressure to clear,
+reduce competing workloads, use a cached phrase or Azure voice, or deliberately
+adjust `minAvailableMb` after measuring the host.
+
+**Offline speech assets are unavailable**
+
+Check outbound HTTPS access, free disk space, write access to Homebridge
+storage, and that `tar` is on `PATH`. Confirm the operating system and
+architecture are supported, or set the explicit Piper and voice overrides.
+
+**Azure falls back to Piper**
+
+Check `azure.enabled`, the region, the subscription key, outbound HTTPS access,
+and the detailed Homebridge log entry for the failed voice.
+
+**Speech renders but the HomePod is silent**
+
+For HomePod Radio, verify its `/play` endpoint and shared `mediaPath`. For
+pyatv, verify `atvremote` is on `PATH` and `atvId` still identifies the HomePod.
+
+**A soundboard does not appear**
+
+Confirm the source folder contains supported files, inspect the Homebridge log,
+and pair the external Television separately in Apple Home with the Homebridge
+setup code.
 
 ## Development
 
-This plugin has **zero runtime dependencies**. The test suite uses the built-in
-Node test runner; ESLint is the only dev dependency:
-
 ```bash
-PIPO_SPEAK_SKIP_DOWNLOAD=1 npm install   # devDependencies only; skip the engine fetch
-npm test                                 # node --test
-npm run lint                             # eslint .
+npm ci
+npm run check
+npm pack --dry-run
 ```
 
-CI runs lint + tests on Node 18, 20, and 22 (see `.github/workflows/ci.yml`).
+CI runs the same lint, test, and package checks on Node.js 22 and 24. See
+[CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidance.
 
-## License
+## License and Acknowledgements
 
-MIT — see [LICENSE](LICENSE). The downloaded Piper engine and voices carry
-their own licenses and are invoked as separate executables (no linking).
+HomePod Speak is MIT licensed. The Piper engine and individual Piper voice
+models retain their own licenses; review the upstream project and model card
+before use. See [LICENSE](LICENSE) for attribution details.
 
-## Credits & acknowledgements
+This project builds on [Homebridge](https://github.com/homebridge/homebridge),
+[homebridge-homepod-radio](https://github.com/homebridge-plugins/homebridge-homepod-radio),
+[Piper](https://github.com/rhasspy/piper),
+[Piper voices](https://huggingface.co/rhasspy/piper-voices), and
+[pyatv](https://github.com/postlund/pyatv).
 
-This plugin stands on the shoulders of excellent open-source work:
-
-- **[homebridge-homepod-radio](https://github.com/homebridge-plugins/homebridge-homepod-radio)**
-  — when present, its `/play` route is the recommended audio-playback path used
-  by this plugin. It was **originally created by [Petro Kushchak](https://github.com/petro-kushchak)**
-  and is now **maintained by the [homebridge-plugins](https://github.com/homebridge-plugins)
-  community** (with thanks to maintainers including [Ben Potter (bwp91)](https://github.com/bwp91)).
-  Huge thanks for the AirPlay streaming groundwork that makes "say anything on a
-  HomePod" practical. This project is **independent of, and not endorsed by,**
-  that project — it simply integrates with it when you have it installed.
-- **[Piper](https://github.com/rhasspy/piper)** by the [Rhasspy](https://github.com/rhasspy)
-  project — the fast, fully-offline neural text-to-speech engine that does the
-  actual synthesis.
-- **[piper-voices](https://huggingface.co/rhasspy/piper-voices)** — the voice
-  models downloaded at install time.
-- **[Homebridge](https://github.com/homebridge/homebridge)** — the platform that
-  makes all of this possible.
-
-Playback also supports **[pyatv](https://github.com/postlund/pyatv)** as a
-direct streaming alternative.
+HomePod Speak is an independent project and is not affiliated with or endorsed
+by Apple Inc. HomePod is a trademark of Apple Inc.

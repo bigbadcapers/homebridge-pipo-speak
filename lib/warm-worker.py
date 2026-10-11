@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-"""Resident pyatv worker for homebridge-pipo-speak (warm-connection mode).
+"""Resident pyatv worker for homebridge-homepod-speak (warm-connection mode).
 
 Spawned once by the plugin when the soundboard has warm playback enabled. It
 imports pyatv a single time, scans for and connects to the target HomePod once,
@@ -39,7 +39,7 @@ except ImportError as ex:  # pragma: no cover - exercised only without pyatv
     MediaMetadata = None
     _IMPORT_ERROR = ex
 
-_LOG = logging.getLogger("pipo-warm")
+_LOG = logging.getLogger("homepod-speak-warm")
 _NORMALIZED_AUDIO_EXTENSIONS = {".aif", ".aiff"}
 
 
