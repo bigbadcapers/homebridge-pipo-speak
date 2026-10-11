@@ -48,14 +48,14 @@ else
 fi
 
 for entry in "${models[@]}"; do
-  set -- $entry
-  if [ -f "$root/models/$1" ] && echo "$2  $root/models/$1" | sha256sum -c --quiet - 2>/dev/null; then
+  read -r file sum <<<"$entry"
+  if [ -f "$root/models/$file" ] && echo "$sum  $root/models/$file" | sha256sum -c --quiet - 2>/dev/null; then
     continue
   fi
-  echo "==> downloading $1"
-  curl -fsSL -o "$root/models/$1.part" "$model_base/$1"
-  echo "$2  $root/models/$1.part" | sha256sum -c --quiet -
-  mv "$root/models/$1.part" "$root/models/$1"
+  echo "==> downloading $file"
+  curl -fsSL -o "$root/models/$file.part" "$model_base/$file"
+  echo "$sum  $root/models/$file.part" | sha256sum -c --quiet -
+  mv "$root/models/$file.part" "$root/models/$file"
 done
 
 install -m 0644 "$here/kokoro_server.py" "$root/kokoro_server.py"
