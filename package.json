@@ -1,8 +1,8 @@
 {
   "displayName": "HomePod Speak",
   "name": "homebridge-homepod-speak",
-  "version": "1.0.0",
-  "description": "Text-to-speech announcements and soundboards for HomePod, with Azure AI Speech and verified offline Piper fallback.",
+  "version": "1.1.0",
+  "description": "Text-to-speech announcements and soundboards for HomePod, with local Kokoro-82M, Azure AI Speech, and verified offline Piper voices.",
   "author": "bigbadcapers",
   "license": "MIT",
   "homepage": "https://github.com/bigbadcapers/homebridge-homepod-speak#readme",
@@ -15,6 +15,7 @@
     "test": "node --test",
     "lint": "eslint .",
     "check": "npm run lint && npm test",
+    "pack:local": "npm run check && node scripts/pack-local.js",
     "prepublishOnly": "npm run check"
   },
   "keywords": [
@@ -26,6 +27,7 @@
     "tts",
     "text-to-speech",
     "azure ai speech",
+    "kokoro",
     "piper",
     "speech",
     "announcement",
@@ -35,6 +37,7 @@
     "index.js",
     "config.schema.json",
     "lib/",
+    "extras/",
     "README.md",
     "CHANGELOG.md",
     "LICENSE"

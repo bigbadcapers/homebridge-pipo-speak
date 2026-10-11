@@ -1,7 +1,9 @@
-# The speech engine + voices are fetched by postinstall on the target machine;
-# never ship or commit them.
+# Managed speech assets live in Homebridge storage; never commit them.
 vendor/
+dist/
 *.wav
 *.tar.gz
+*.tgz
 *.log
 node_modules/
+__pycache__/

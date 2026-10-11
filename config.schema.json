@@ -2,7 +2,7 @@
   "pluginAlias": "HomePodSpeak",
   "pluginType": "platform",
   "singular": true,
-  "footerDisplay": "Playback uses the [homebridge-homepod-radio](https://www.npmjs.com/package/homebridge-homepod-radio) `/play` route automatically when that plugin is installed; otherwise it streams directly with **pyatv** (`atvremote`). The LAN HTTP endpoint is **off by default** — only enable it on a trusted network (or set an access token).",
+  "footerDisplay": "Recommended voice engine: the bundled Kokoro-82M service (extras/kokoro-server; see the README), with Azure and Piper as fallbacks. Playback uses the [homebridge-homepod-radio](https://www.npmjs.com/package/homebridge-homepod-radio) `/play` route automatically when that plugin is installed; otherwise it streams directly with **pyatv** (`atvremote`). The LAN HTTP endpoint is **off by default** — only enable it on a trusted network (or set an access token).",
   "schema": {
     "type": "object",
     "properties": {
@@ -50,12 +50,27 @@
               "title": "Voice",
               "type": "string",
               "default": "default",
-              "description": "Use the configured default voice, or always try a specific Azure or local voice first. If that voice fails, other configured voices are tried and the details are written to the Homebridge log.",
+              "description": "Use the configured default voice, or always try a specific Kokoro, Azure, or Piper voice first. If that voice fails, the default and fallback voices are tried and the details are written to the Homebridge log.",
               "oneOf": [
                 {
                   "title": "Use default voice",
                   "enum": ["default"]
                 },
+                { "title": "Kokoro: Heart - US English female (recommended)", "enum": ["kokoro:af_heart"] },
+                { "title": "Kokoro: Bella - US English female (warm)", "enum": ["kokoro:af_bella"] },
+                { "title": "Kokoro: Nicole - US English female (soft)", "enum": ["kokoro:af_nicole"] },
+                { "title": "Kokoro: Sarah - US English female", "enum": ["kokoro:af_sarah"] },
+                { "title": "Kokoro: Aoede - US English female", "enum": ["kokoro:af_aoede"] },
+                { "title": "Kokoro: Kore - US English female", "enum": ["kokoro:af_kore"] },
+                { "title": "Kokoro: Michael - US English male", "enum": ["kokoro:am_michael"] },
+                { "title": "Kokoro: Fenrir - US English male", "enum": ["kokoro:am_fenrir"] },
+                { "title": "Kokoro: Puck - US English male", "enum": ["kokoro:am_puck"] },
+                { "title": "Kokoro: Emma - British English female", "enum": ["kokoro:bf_emma"] },
+                { "title": "Kokoro: Isabella - British English female", "enum": ["kokoro:bf_isabella"] },
+                { "title": "Kokoro: George - British English male", "enum": ["kokoro:bm_george"] },
+                { "title": "Kokoro: Fable - British English male", "enum": ["kokoro:bm_fable"] },
+                { "title": "Kokoro: Dora - Spanish female", "enum": ["kokoro:ef_dora"] },
+                { "title": "Kokoro: Alex - Spanish male", "enum": ["kokoro:em_alex"] },
                 {
                   "title": "Azure: Ava - US English female (HD, most natural)",
                   "enum": ["azure:en-US-Ava:DragonHDLatestNeural"]
@@ -135,6 +150,12 @@
               "type": "string",
               "placeholder": "AA:BB:CC:DD:EE:FF",
               "description": "Optional pyatv device ID to play this one phrase on a specific speaker/room. Leave blank to use the default playback target."
+            },
+            "chime": {
+              "title": "Pre-roll sound for this phrase (optional)",
+              "type": "string",
+              "placeholder": "chimes/ding.wav",
+              "description": "Sound played right before this phrase, relative to the Sounds Folder. Use none to skip the attention chime for this button."
             }
           }
         }
@@ -177,8 +198,23 @@
         "title": "Default Voice",
         "type": "string",
         "default": "piper:en_US-lessac-low",
-        "description": "Used by every phrase button set to Use default voice. Azure voices require Azure Cloud Voice below; local voices run with Piper on the device.",
+        "description": "Used by every phrase button set to Use default voice and by LAN requests without a voice. Kokoro voices need the Kokoro service below (recommended); Azure voices need Azure Cloud Voice; Piper voices run on this host with nothing else installed.",
         "oneOf": [
+          { "title": "Kokoro: Heart - US English female (recommended)", "enum": ["kokoro:af_heart"] },
+          { "title": "Kokoro: Bella - US English female (warm)", "enum": ["kokoro:af_bella"] },
+          { "title": "Kokoro: Nicole - US English female (soft)", "enum": ["kokoro:af_nicole"] },
+          { "title": "Kokoro: Sarah - US English female", "enum": ["kokoro:af_sarah"] },
+          { "title": "Kokoro: Aoede - US English female", "enum": ["kokoro:af_aoede"] },
+          { "title": "Kokoro: Kore - US English female", "enum": ["kokoro:af_kore"] },
+          { "title": "Kokoro: Michael - US English male", "enum": ["kokoro:am_michael"] },
+          { "title": "Kokoro: Fenrir - US English male", "enum": ["kokoro:am_fenrir"] },
+          { "title": "Kokoro: Puck - US English male", "enum": ["kokoro:am_puck"] },
+          { "title": "Kokoro: Emma - British English female", "enum": ["kokoro:bf_emma"] },
+          { "title": "Kokoro: Isabella - British English female", "enum": ["kokoro:bf_isabella"] },
+          { "title": "Kokoro: George - British English male", "enum": ["kokoro:bm_george"] },
+          { "title": "Kokoro: Fable - British English male", "enum": ["kokoro:bm_fable"] },
+          { "title": "Kokoro: Dora - Spanish female", "enum": ["kokoro:ef_dora"] },
+          { "title": "Kokoro: Alex - Spanish male", "enum": ["kokoro:em_alex"] },
           {
             "title": "Azure: Ava - US English female (HD, most natural)",
             "enum": ["azure:en-US-Ava:DragonHDLatestNeural"]
@@ -249,7 +285,67 @@
         "title": "Attention Chime (optional)",
         "type": "string",
         "placeholder": "/var/lib/homebridge/homepod-speak/media/chime.wav",
-        "description": "Absolute path to a short WAV played right before each phrase. Leave blank for none."
+        "description": "Absolute path to a short sound played right before every phrase. Leave blank for none. A request or button can choose another pre-roll sound or none."
+      },
+      "soundsDir": {
+        "title": "Sounds Folder for Pre-roll Sounds",
+        "type": "string",
+        "placeholder": "(media path)",
+        "description": "Folder that per-button and per-request pre-roll sounds are chosen from (for example chimes/ding.wav). Sounds outside it are refused. Defaults to the media path."
+      },
+      "chimeGapMs": {
+        "title": "Gap After Pre-roll Sound (ms)",
+        "type": "integer",
+        "default": 250,
+        "minimum": 0,
+        "maximum": 5000,
+        "description": "Silence between the pre-roll sound and the phrase. The two are joined into one clip with ffmpeg so they play in a single AirPlay session."
+      },
+      "warmSpeech": {
+        "title": "Speak over a warm AirPlay connection",
+        "type": "boolean",
+        "default": false,
+        "description": "Keep one pyatv connection to the speaker (pyatv Device ID) open and speak over it to skip the AirPlay handshake. Falls back to the normal route when the connection is not ready."
+      },
+      "kokoro": {
+        "title": "Kokoro Local Voice (recommended)",
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "title": "Enable Kokoro voices",
+            "type": "boolean",
+            "default": false,
+            "description": "Uses the Kokoro-82M service from extras/kokoro-server (see the README). Expressive, private, and fast on a small NVIDIA GPU. Failures fall back to the next configured voice."
+          },
+          "url": {
+            "title": "Kokoro Service URL",
+            "type": "string",
+            "default": "http://127.0.0.1:8093",
+            "placeholder": "http://127.0.0.1:8093",
+            "condition": {
+              "functionBody": "return model.kokoro && model.kokoro.enabled === true;"
+            }
+          },
+          "timeoutSeconds": {
+            "title": "Kokoro Request Timeout (seconds)",
+            "type": "integer",
+            "default": 30,
+            "minimum": 1,
+            "maximum": 300,
+            "condition": {
+              "functionBody": "return model.kokoro && model.kokoro.enabled === true;"
+            }
+          }
+        }
+      },
+      "fallbackVoices": {
+        "title": "Fallback Voices (optional)",
+        "type": "array",
+        "description": "Ordered provider-qualified voices tried after the requested and default voices fail, for example azure:en-US-Ava:DragonHDLatestNeural then piper:en_US-lessac-low. Leave empty to try every enabled engine: Kokoro, then Azure, then Piper.",
+        "items": {
+          "type": "string",
+          "placeholder": "piper:en_US-lessac-low"
+        }
       },
       "azure": {
         "title": "Azure Cloud Voice (high quality)",
@@ -535,7 +631,8 @@
             "buttons[].volume",
             "buttons[].voice",
             "buttons[].speed",
-            "buttons[].atvId"
+            "buttons[].atvId",
+            "buttons[].chime"
           ]
         }
       ]
@@ -551,8 +648,19 @@
         "speed",
         "atvId",
         "voice",
-        "chimeFile"
+        "fallbackVoices",
+        "chimeFile",
+        "soundsDir",
+        "chimeGapMs",
+        "warmSpeech"
       ]
+    },
+    {
+      "type": "section",
+      "title": "Kokoro Local Voice (recommended)",
+      "expandable": true,
+      "expanded": false,
+      "items": ["kokoro.enabled", "kokoro.url", "kokoro.timeoutSeconds"]
     },
     {
       "type": "section",

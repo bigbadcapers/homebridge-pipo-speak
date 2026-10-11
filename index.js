@@ -76,6 +76,11 @@ class HomePodSpeakPlatform {
       mediaPath: this.config.mediaPath || this.storage.media,
       atvId: defaultAtvId,
       chimeFile: this.config.chimeFile,
+      soundsDir:
+        this.config.soundsDir || this.config.mediaPath || this.storage.media,
+      chimeGapMs: this.config.chimeGapMs,
+      kokoro: this.config.kokoro,
+      fallbackVoices: this.config.fallbackVoices,
       restoreVolume: this.config.restoreVolume === true,
       cacheEnabled: this.config.cacheEnabled !== false,
       cacheMaxEntries: this.config.cacheMaxEntries,
@@ -89,6 +94,7 @@ class HomePodSpeakPlatform {
       assets: this.assets,
       azure: this.config.azure,
       warmConnection: !!warmSoundboard && !!defaultAtvId,
+      warmSpeech: this.config.warmSpeech === true,
     });
 
     this.httpServer = null;
@@ -115,7 +121,7 @@ class HomePodSpeakPlatform {
     this.assets.prepare(this.speaker.voice).catch((error) => {
       this.log.warn(
         `${SLUG}: offline speech assets are unavailable (${error.message}); ` +
-          "Azure speech can continue when configured.",
+          "Kokoro or Azure speech can continue when configured.",
       );
     });
   }
@@ -167,6 +173,7 @@ class HomePodSpeakPlatform {
       voice: button.voice || undefined,
       speed: Number.isFinite(button.speed) ? button.speed : undefined,
       atvId: button.atvId || undefined,
+      chime: button.chime || undefined,
     };
   }
 

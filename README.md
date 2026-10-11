@@ -9,18 +9,32 @@ Text-to-speech announcements and soundboards for HomePod.
 
 HomePod Speak creates momentary phrase switches in Apple Home, accepts optional
 speech requests from a small LAN API, and publishes audio folders as HomeKit
-Television soundboards. It renders speech with Azure AI Speech when configured
-and falls back to a checksum-verified offline Piper voice.
+Television soundboards. It renders speech with a local Kokoro-82M engine, Azure
+AI Speech, or a checksum-verified offline Piper voice, and falls back between
+them automatically.
+
+**Recommended setup:** run the bundled [Kokoro-82M service](#recommended-kokoro-82m-local-voice)
+on the Homebridge host (an entry-level NVIDIA GPU is ideal) and use
+`kokoro:af_heart` as the default voice, with Azure and Piper as fallbacks. It is
+expressive, private, free to run, and renders a typical announcement in well
+under a second.
 
 ## Features
 
-- Phrase switches with per-button voice, speed, volume, and HomePod routing.
-- Azure AI Speech voices with automatic offline Piper fallback.
+- Phrase switches with per-button voice, speed, volume, pre-roll sound, and
+  HomePod routing.
+- Kokoro-82M local voices (recommended), Azure AI Speech voices, and offline
+  Piper voices, with an ordered, logged fallback chain.
+- Optional pre-roll sound before a phrase (like a station chime before an
+  announcement), joined into one clip so both play in a single AirPlay session.
 - Persistent, quality-aware WAV caching and optional startup pre-rendering.
-- A memory gate, serialized synthesis, and cooldowns for constrained hosts.
-- Optional authenticated `POST /speak` endpoint and open `GET /healthz` probe.
+- A memory gate, serialized synthesis, and a playback-aware queue, so one
+  announcement never cuts off another.
+- Optional `POST /speak` LAN endpoint (text, form, or JSON) with `/healthz`,
+  `/voices`, and `/sounds` discovery routes.
 - One or more external HomeKit Television soundboards for existing audio files.
-- HomePod Radio playback with direct pyatv fallback.
+- HomePod Radio playback with direct pyatv fallback, and an optional warm pyatv
+  connection for lower latency.
 - Zero npm runtime dependencies and no install-time downloads or system changes.
 
 ## Requirements
@@ -33,7 +47,11 @@ and falls back to a checksum-verified offline Piper voice.
   - [pyatv](https://pyatv.dev/) with `atvremote` on `PATH` and the HomePod device
     ID in `atvId`.
 - `tar` on `PATH` when HomePod Speak prepares its managed Piper engine.
-- `ffmpeg` on `PATH` only when a soundboard contains AIFF files.
+- `ffmpeg` on `PATH` to join a pre-roll sound to a phrase (without it the two
+  play back to back) and when a soundboard contains AIFF files.
+- Optional, recommended: the Kokoro-82M service from `extras/kokoro-server`
+  (Linux, Python 3.10-3.13; an NVIDIA GPU with about 1 GiB free VRAM, or a
+  CPU-only install).
 
 Automatic Piper preparation supports Linux on `x64`, `arm64`, and `arm`, plus
 macOS on `x64` and `arm64`. On another platform, configure a compatible local
@@ -82,11 +100,65 @@ Add a platform in the Homebridge UI or use this minimal configuration:
 Each valid button appears as a switch. Turning it on queues the phrase and the
 switch returns to off automatically.
 
+## Recommended: Kokoro-82M Local Voice
+
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) is a small open-weight
+speech model with natural, expressive English voices (plus Spanish, French,
+Italian, Portuguese, Hindi, Japanese, and Mandarin voices). HomePod Speak talks
+to it through a tiny loopback HTTP service that keeps the model loaded, so the
+Homebridge process never hosts a neural model.
+
+Measured on a Lenovo ThinkPad with a 4 GB NVIDIA Quadro T500: about 8.6x
+realtime, roughly 0.4 s to render a typical announcement, about one CPU core
+and 0.8 GiB of VRAM while speaking. A CPU-only install works too, at about half
+the speed and with every core busy while rendering.
+
+Install the service as the user that should own it (a systemd user unit):
+
+```bash
+cd "$(npm root -g)/homebridge-homepod-speak/extras/kokoro-server"   # or a git checkout
+./install.sh           # NVIDIA GPU
+./install.sh --cpu     # no GPU
+sudo loginctl enable-linger "$USER"   # start at boot without a login session
+```
+
+The installer creates a Python virtual environment, installs pinned packages
+(the GPU build brings its own CUDA and cuDNN libraries; only the NVIDIA driver
+is needed), downloads the SHA-256-verified model files, and starts
+`homepod-speak-kokoro.service` on `127.0.0.1:8093`. Then configure:
+
+```json
+{
+  "voice": "kokoro:af_heart",
+  "kokoro": { "enabled": true, "url": "http://127.0.0.1:8093" },
+  "azure": { "enabled": true, "region": "eastus" }
+}
+```
+
+With that configuration a phrase is rendered by Kokoro first, then by Azure if
+the Kokoro service is down, then by offline Piper. Good voices to start with are
+`af_heart`, `af_bella`, `am_michael`, `am_fenrir`, `bf_emma`, and `bm_george`;
+`GET /voices` on the LAN API lists every voice the service offers.
+
 ## Speech Voices
 
-The default voice is `piper:en_US-lessac-low`. The Homebridge UI offers several
-verified local Piper voices and curated Azure voices. A button can use the
-platform default or request a specific provider-qualified voice.
+Voices are provider-qualified:
+
+| Provider | Example                                | Runs on                                   |
+| -------- | -------------------------------------- | ----------------------------------------- |
+| `kokoro` | `kokoro:af_heart`                      | The Kokoro service (recommended).         |
+| `azure`  | `azure:en-US-Ava:DragonHDLatestNeural` | Azure AI Speech (cloud, needs a key).     |
+| `piper`  | `piper:en_US-lessac-low`               | Managed offline Piper on the host.        |
+
+The plugin default stays `piper:en_US-lessac-low` because it needs nothing
+else installed. The Homebridge UI offers curated voices from all three
+providers; a button can use the platform default or request a specific voice.
+
+When a voice cannot render, HomePod Speak logs the failure and tries the next
+one: the requested voice, the default voice, then the fallbacks. By default the
+fallbacks are every enabled engine in the order Kokoro, Azure, Piper. Set
+`fallbackVoices` to an explicit ordered list to change that, for example
+`["azure:en-US-Ava:DragonHDLatestNeural", "piper:en_US-lessac-medium"]`.
 
 To enable Azure AI Speech:
 
@@ -102,13 +174,12 @@ To enable Azure AI Speech:
 ```
 
 For better secret isolation, omit `azure.key` and set
-`HOMEPOD_SPEAK_AZURE_KEY` in the Homebridge service environment. When the
-requested Azure voice cannot render, HomePod Speak logs the failure and tries
-the configured local voice. A local cache hit does not contact a speech
-provider.
+`HOMEPOD_SPEAK_AZURE_KEY` in the Homebridge service environment. A local cache
+hit does not contact a speech provider.
 
 Speech speed ranges from `0.5` to `2.0`, where `1.0` is normal speed. Each
-button can independently override `voice`, `speed`, `volume`, and `atvId`.
+button can independently override `voice`, `speed`, `volume`, `chime`, and
+`atvId`.
 
 ## Playback
 
@@ -127,6 +198,37 @@ that directory.
 Set `playback: "pyatv"` and provide `atvId` to bypass HomePod Radio. Find the
 identifier with `atvremote scan`. Direct playback can optionally restore the
 previous HomePod volume after an announcement.
+
+HomePod Radio answers as soon as streaming starts, so HomePod Speak keeps its
+queue closed for the clip's measured length (plus AirPlay buffering) before the
+next phrase or soundboard sound. Queued requests therefore play one after
+another instead of interrupting each other. `cooldownSeconds` adds a minimum
+pause on top; `1` is plenty on a fast host.
+
+`warmSpeech: true` (with `atvId`) keeps one pyatv connection to the HomePod open
+and speaks over it, avoiding the cold AirPlay handshake on every phrase. If the
+warm link is not ready the normal route is used. Listen to a few phrases after
+enabling it: some HomePod firmware and network combinations stream more
+cleanly through HomePod Radio.
+
+## Pre-roll Sounds
+
+A phrase can start with a sound that already exists on disk, the way a train
+station plays a chime before an announcement. Name the sound relative to the
+sounds folder (`soundsDir`, which defaults to `mediaPath`):
+
+- per request: `chime=chimes/ding.wav` on the LAN API;
+- per button: the button's `chime` field;
+- always: `chimeFile`, an absolute path. A request can skip it with
+  `chime=none`.
+
+When `ffmpeg` is available the sound, a short gap (`chimeGapMs`, default
+`250`), and the phrase are joined into one clip, so they play in a single
+AirPlay session with no second connection delay. Any audio format listed under
+Soundboards works, and a `.m3u` alias (as used by HomePod Radio sound catalogs)
+resolves to its first entry. Names that leave the sounds folder, absolute paths,
+and non-audio files are refused with HTTP 400; a missing sound is HTTP 404, and
+nothing is spoken in either case.
 
 ## Phrase Cache
 
@@ -164,10 +266,46 @@ curl --fail \
   "http://homebridge.local:8095/speak?volume=70"
 ```
 
-Form bodies are also accepted with a `text` or `message` field and optional
-`volume`. Authentication is accepted only through `Authorization: Bearer` or
-`X-Auth-Token`; secrets in query strings are rejected. `GET /healthz` remains
-open and reports renderer, memory-gate, and cache status.
+Announce with a pre-roll sound and get a JSON result:
+
+```bash
+curl --fail --request POST \
+  --header "Content-Type: application/json" \
+  --data '{"text":"The 5:15 to the city is now boarding.","chime":"chimes/ding.wav","volume":45}' \
+  "http://homebridge.local:8095/speak"
+```
+
+```powershell
+$body = @{ text = 'Dinner is ready.'; chime = 'chimes/ding.wav' } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri 'http://homebridge.local:8095/speak' `
+  -ContentType 'application/json; charset=utf-8' -Body $body
+```
+
+| Parameter | Values                                                    |
+| --------- | --------------------------------------------------------- |
+| `text`    | Body (plain text), or the `text`/`message` form or JSON field. |
+| `volume`  | Integer `0`-`100`.                                        |
+| `voice`   | `default` or a provider-qualified voice.                  |
+| `speed`   | `0.5`-`2.0`.                                              |
+| `chime`   | Sound name under `soundsDir` (alias `sound`), or `none`.  |
+| `dryRun`  | `1` renders and caches the phrase without playing it.     |
+| `format`  | `json` for a JSON result (also chosen by `Accept: application/json` or a JSON body). |
+
+Parameters can be query-string, form, or JSON fields; the query string wins.
+Invalid values are rejected with HTTP 400 before anything is spoken. A JSON
+result reports `provider`, `voice`, `cached`, `chime`, and `played`.
+
+| Route          | Purpose                                                   |
+| -------------- | --------------------------------------------------------- |
+| `POST /speak`  | Queue a phrase. Answers once playback has started.        |
+| `GET /healthz` | Status, fallbacks, cache, and a live Kokoro probe. Never needs the token. |
+| `GET /voices`  | Default, fallbacks, and requestable voices per provider.  |
+| `GET /sounds`  | Sound names accepted by `chime`.                          |
+| `GET /`        | Short usage text.                                         |
+
+Authentication is accepted only through `Authorization: Bearer` or
+`X-Auth-Token`; secrets in query strings are rejected. With a token configured,
+`/speak`, `/voices`, and `/sounds` require it.
 
 The endpoint has no TLS and binds to `0.0.0.0` by default. Use `httpBind` in raw
 configuration to restrict the listener, and use host firewall rules or a
@@ -207,22 +345,28 @@ depends on the selected backend. AIFF files are normalized with `ffmpeg`.
 | ----------------- | ------------------------ | -------------------------------------------------------- |
 | `buttons`         | `[]`                     | Phrase switches exposed through HomeKit.                 |
 | `voice`           | `piper:en_US-lessac-low` | Default provider-qualified voice.                        |
+| `kokoro`          | disabled                 | `{ enabled, url, timeoutSeconds }` for the Kokoro service. |
+| `azure`           | disabled                 | `{ enabled, region, key }` for Azure AI Speech.          |
+| `fallbackVoices`  | Kokoro, Azure, Piper     | Ordered fallback voices after requested and default.     |
 | `defaultVolume`   | `75`                     | Playback volume from `0` to `100`.                       |
 | `speed`           | `1.0`                    | Default speech speed from `0.5` to `2.0`.                |
 | `playback`        | `auto`                   | HomePod Radio with pyatv fallback, or direct `pyatv`.    |
 | `atvId`           | none                     | pyatv HomePod device ID.                                 |
-| `chimeFile`       | none                     | Optional WAV played before each phrase.                  |
+| `warmSpeech`      | `false`                  | Speak over a held pyatv connection (needs `atvId`).      |
+| `chimeFile`       | none                     | Optional sound played before every phrase.               |
+| `soundsDir`       | `mediaPath`              | Folder that bounds per-request and per-button `chime`.   |
+| `chimeGapMs`      | `250`                    | Silence between a pre-roll sound and the phrase.         |
 | `cacheEnabled`    | `true`                   | Reuse synthesized WAV files.                             |
 | `cacheMaxEntries` | `64`                     | Maximum cached WAV variants.                             |
 | `cacheDir`        | managed storage          | Optional absolute cache override.                        |
 | `preRender`       | `false`                  | Prepare button phrases after startup.                    |
 | `maxChars`        | `600`                    | Maximum characters accepted per utterance.               |
 | `minAvailableMb`  | `90`                     | Refuse new Piper synthesis below this free-memory floor. |
-| `cooldownSeconds` | `4`                      | Pause after each queued operation.                       |
+| `cooldownSeconds` | `4`                      | Minimum pause after each queued operation.               |
 | `piperThreads`    | engine default           | Optional Piper worker-thread cap.                        |
-| `enableHttp`      | `false`                  | Enable `POST /speak` and `GET /healthz`.                 |
+| `enableHttp`      | `false`                  | Enable the LAN API.                                      |
 | `httpPort`        | `8095`                   | LAN API port.                                            |
-| `httpToken`       | none                     | Optional header token for `POST /speak`.                 |
+| `httpToken`       | none                     | Optional header token for the LAN API.                   |
 | `soundboard`      | disabled                 | Primary external Television soundboard.                  |
 | `soundboards`     | `[]`                     | Additional external Television soundboards.              |
 
@@ -260,8 +404,11 @@ Explicit binary and model overrides are read in place and are never modified.
   service.
 - Piper synthesis stays on the Homebridge host. First use may download pinned
   engine and voice assets from GitHub and Hugging Face.
+- Kokoro synthesis stays on the host running the Kokoro service. That service
+  has no authentication and binds to loopback by default; keep it that way or
+  firewall it.
 - When Azure is enabled, phrase text is sent to the configured Azure AI Speech
-  regional endpoint for synthesis.
+  regional endpoint for synthesis, including when Azure is only a fallback.
 - Generated speech, cache metadata, and runtime assets remain on local storage
   until the Homebridge administrator removes them.
 - The optional LAN endpoint is unauthenticated unless `httpToken` is set. It is
@@ -285,6 +432,13 @@ Check outbound HTTPS access, free disk space, write access to Homebridge
 storage, and that `tar` is on `PATH`. Confirm the operating system and
 architecture are supported, or set the explicit Piper and voice overrides.
 
+**Kokoro falls back to Azure or Piper**
+
+`GET /healthz` shows `kokoro.reachable` and the last Kokoro error. Check
+`systemctl --user status homepod-speak-kokoro` and its journal as the service
+user, and that `kokoro.url` matches the service port. `"device": "cpu"` in the
+Kokoro health output means CUDA was unavailable (driver or VRAM).
+
 **Azure falls back to Piper**
 
 Check `azure.enabled`, the region, the subscription key, outbound HTTPS access,
@@ -306,8 +460,14 @@ setup code.
 ```bash
 npm ci
 npm run check
-npm pack --dry-run
+npm run pack:local   # dist/homebridge-homepod-speak-<version>-<commit>.tgz + .sha256
 ```
+
+`pack:local` runs the checks, refuses a dirty working tree, and writes a
+commit-labelled tarball with its SHA-256, so the exact build installed on a
+Homebridge host can be traced back to its source. Install that tarball with the
+Homebridge UI's npm or `npm install <tarball>` in the Homebridge storage
+directory.
 
 CI runs the same lint, test, and package checks on Node.js 22 and 24. See
 [CONTRIBUTING.md](CONTRIBUTING.md) for contribution guidance.
@@ -320,6 +480,8 @@ before use. See [LICENSE](LICENSE) for attribution details.
 
 This project builds on [Homebridge](https://github.com/homebridge/homebridge),
 [homebridge-homepod-radio](https://github.com/homebridge-plugins/homebridge-homepod-radio),
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M),
+[kokoro-onnx](https://github.com/thewh1teagle/kokoro-onnx),
 [Piper](https://github.com/rhasspy/piper),
 [Piper voices](https://huggingface.co/rhasspy/piper-voices), and
 [pyatv](https://github.com/postlund/pyatv).

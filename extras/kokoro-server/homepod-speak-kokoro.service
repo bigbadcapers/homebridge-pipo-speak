@@ -1,0 +1,19 @@
+[Unit]
+Description=Kokoro-82M speech service for HomePod Speak (loopback 8093)
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/share/homepod-speak-kokoro/venv/bin/python %h/.local/share/homepod-speak-kokoro/kokoro_server.py --device cuda --port 8093
+Restart=on-failure
+RestartSec=5
+Nice=5
+CPUAccounting=yes
+CPUQuota=200%
+MemoryAccounting=yes
+MemoryHigh=3G
+MemoryMax=4G
+MemorySwapMax=0
+
+[Install]
+WantedBy=default.target

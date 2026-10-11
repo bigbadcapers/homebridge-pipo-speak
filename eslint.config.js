@@ -5,7 +5,7 @@ const globals = require("globals");
 
 module.exports = [
   {
-    ignores: ["vendor/**", "node_modules/**"],
+    ignores: ["vendor/**", "node_modules/**", "dist/**"],
   },
   js.configs.recommended,
   {

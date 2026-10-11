@@ -14,16 +14,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: ["18", "20", "22"]
-    env:
-      # Don't fetch the Piper engine/voice during CI installs — we only lint + unit-test.
-      PIPO_SPEAK_SKIP_DOWNLOAD: "1"
+        node-version: ["22", "24"]
     steps:
       - uses: actions/checkout@v4
       - name: Use Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v4
         with:
           node-version: ${{ matrix.node-version }}
-      - run: npm install
-      - run: npm run lint
-      - run: npm test
+      - run: npm ci
+      - run: npm run check
+      - run: npm pack --dry-run
+      - name: Kokoro server syntax
+        run: python3 -m py_compile extras/kokoro-server/kokoro_server.py
+      - name: Kokoro installer syntax
+        run: bash -n extras/kokoro-server/install.sh

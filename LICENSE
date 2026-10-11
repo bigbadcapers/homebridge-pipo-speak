@@ -42,3 +42,13 @@ which is distributed under its own license:
 The Piper engine and voices are downloaded as checksum-verified runtime assets
 under Homebridge storage and invoked as separate processes; they are not linked
 into this software.
+
+- Kokoro-82M (hexgrad/Kokoro-82M) — speech model weights, Apache License 2.0.
+  https://huggingface.co/hexgrad/Kokoro-82M
+- kokoro-onnx (thewh1teagle/kokoro-onnx) — ONNX runtime wrapper and model
+  files used by the optional extras/kokoro-server service. MIT License.
+  https://github.com/thewh1teagle/kokoro-onnx
+
+The optional Kokoro service is installed separately by its installer, which
+downloads the model files with SHA-256 verification; the model runs in that
+separate service process and is not linked into this software.
