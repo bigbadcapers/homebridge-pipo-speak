@@ -6,6 +6,14 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.1] - 2026-10-11
+
+### Fixed
+
+- Direct pyatv playback and volume reads run `atvremote` through
+  `lib/atvremote.py`, so they keep working on Python 3.14, where pyatv 0.18's
+  own `atvremote` entry point fails without an event loop.
+
 ## [1.1.0] - 2026-10-11
 
 ### Added
@@ -54,6 +62,7 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - npm installation has no lifecycle hook or machine mutation.
 - LAN API credentials are accepted only through request headers.
 
-[Unreleased]: https://github.com/bigbadcapers/homebridge-homepod-speak/compare/v1.1.0...HEAD
+[Unreleased]: https://github.com/bigbadcapers/homebridge-homepod-speak/compare/v1.1.1...HEAD
+[1.1.1]: https://github.com/bigbadcapers/homebridge-homepod-speak/compare/v1.1.0...v1.1.1
 [1.1.0]: https://github.com/bigbadcapers/homebridge-homepod-speak/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/bigbadcapers/homebridge-homepod-speak/releases/tag/v1.0.0

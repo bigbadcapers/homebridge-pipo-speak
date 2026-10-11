@@ -24,7 +24,7 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm pack --dry-run
-      - name: Kokoro server syntax
-        run: python3 -m py_compile extras/kokoro-server/kokoro_server.py
+      - name: Python syntax
+        run: python3 -m py_compile extras/kokoro-server/kokoro_server.py lib/atvremote.py lib/warm-worker.py
       - name: Kokoro installer syntax
         run: bash -n extras/kokoro-server/install.sh
