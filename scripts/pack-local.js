@@ -11,11 +11,13 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 const run = (cmd, args) =>
-  execFileSync(cmd, args, {
-    cwd: root,
-    encoding: "utf8",
-    shell: process.platform === "win32",
-  }).trim();
+  execFileSync(cmd, args, { cwd: root, encoding: "utf8" }).trim();
+// Under `npm run`, npm_execpath points at npm's CLI script; running it with
+// this Node avoids a shell (Windows cannot spawn npm.cmd without one).
+const npm = (args) =>
+  process.env.npm_execpath
+    ? run(process.execPath, [process.env.npm_execpath, ...args])
+    : run("npm", args);
 
 function main() {
   const dirty = run("git", ["status", "--porcelain"]);
@@ -32,7 +34,7 @@ function main() {
   fs.mkdirSync(dist, { recursive: true });
 
   const packed = JSON.parse(
-    run("npm", ["pack", "--json", "--pack-destination", "dist"]),
+    npm(["pack", "--json", "--pack-destination", "dist"]),
   )[0];
   const label = `${pkg.name}-${pkg.version}-${commit}${dirty ? "-dirty" : ""}.tgz`;
   const target = path.join(dist, label);
