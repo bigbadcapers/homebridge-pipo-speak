@@ -184,7 +184,19 @@ button can independently override `voice`, `speed`, `volume`, `chime`, and
 ## Playback
 
 `playback: "auto"` first publishes the generated clip to `mediaPath` and calls
-the HomePod Radio `/play` endpoint. If that path fails, it tries pyatv. Configure
+the HomePod Radio `/play` endpoint. If that path fails, it tries pyatv.
+
+Radio's `/play` answers as soon as it spawns its `stream.py` helper, before the
+helper reaches the HomePod, so a helper that cannot start would otherwise look
+like a successful announcement. HomePod Speak therefore runs Radio's helper
+(`../@homebridge-plugins/homebridge-homepod-radio/dist/stream.py` beside this
+plugin) with `python3 stream.py --help` at startup and every 10 minutes, and
+again whenever that file changes. If the helper dies before printing its usage,
+`auto` plays through pyatv directly (which waits for the clip and reports
+errors) and `playback: "homepod-radio"` returns HTTP 500 instead of a false
+success. A helper that is not installed locally does not change routing.
+
+Configure
 HomePod Radio to serve the same media directory; the HomePod Speak default is:
 
 ```text
@@ -293,12 +305,15 @@ Invoke-RestMethod -Method Post -Uri 'http://homebridge.local:8095/speak' `
 
 Parameters can be query-string, form, or JSON fields; the query string wins.
 Invalid values are rejected with HTTP 400 before anything is spoken. A JSON
-result reports `provider`, `voice`, `cached`, `chime`, and `played`.
+result reports `provider`, `voice`, `cached`, `chime`, `played`, and `route`.
+`route` is `homepod-radio` when the clip was handed to HomePod Radio (playback
+started, not confirmed), or `pyatv` / `warm pyatv` when HomePod Speak streamed
+it itself and waited for it to finish.
 
 | Route          | Purpose                                                   |
 | -------------- | --------------------------------------------------------- |
 | `POST /speak`  | Queue a phrase. Answers once playback has started.        |
-| `GET /healthz` | Status, fallbacks, cache, and a live Kokoro probe. Never needs the token. |
+| `GET /healthz` | Status, fallbacks, cache, a live Kokoro probe, and the HomePod Radio helper check (`radio.streamHelper`: `ok`, `failed`, or `missing`). Never needs the token. |
 | `GET /voices`  | Default, fallbacks, and requestable voices per provider.  |
 | `GET /sounds`  | Sound names accepted by `chime`.                          |
 | `GET /`        | Short usage text.                                         |
@@ -431,6 +446,15 @@ adjust `minAvailableMb` after measuring the host.
 Check outbound HTTPS access, free disk space, write access to Homebridge
 storage, and that `tar` is on `PATH`. Confirm the operating system and
 architecture are supported, or set the explicit Piper and voice overrides.
+
+**`/speak` succeeds but nothing plays**
+
+Check `radio.streamHelper` in `GET /healthz`. `failed` means HomePod Radio's
+`stream.py` cannot start (its `detail` holds the last error line); speech still
+plays through pyatv under `auto`, but Radio's own buttons and `/play` stay
+silent until the Radio plugin is fixed. With `ok`, check the HomePod's
+identifier (`atvremote scan`), its volume, and the Homebridge log for the
+`[PlatformWebActions]` streaming exit code.
 
 **Kokoro falls back to Azure or Piper**
 

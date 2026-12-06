@@ -645,3 +645,81 @@ test("homepod-radio refusals in an HTTP 200 body are treated as failures", async
     server.close();
   }
 });
+
+function fakeHelper(state, detail = "RuntimeError: There is no current event loop") {
+  const verdict = {
+    ok: state === "ok",
+    state,
+    detail: state === "ok" ? "stream helper starts" : detail,
+    checkedAt: new Date().toISOString(),
+  };
+  return { check: async () => verdict, last: () => verdict };
+}
+
+function stubRoutes(speaker) {
+  const used = [];
+  speaker._homepodRadioReachable = async () => true;
+  speaker._playViaHomepodRadio = async () => used.push("homepod-radio");
+  speaker._playViaPyatv = async () => used.push("pyatv");
+  return used;
+}
+
+test("auto playback skips Radio when its stream helper cannot start", async () => {
+  const { speaker, logged } = makeSpeaker({
+    playback: "auto",
+    atvId: "AA8809535FB6",
+    radioHelper: fakeHelper("failed"),
+  });
+  const used = stubRoutes(speaker);
+  const result = await speaker._play("/x.wav", 40);
+  assert.deepEqual(used, ["pyatv"]);
+  assert.equal(result.via, "pyatv");
+  assert.equal(result.async, false);
+  assert.ok(
+    logged.some(
+      ([level, m]) => level === "warn" && /stream helper cannot start/.test(m),
+    ),
+  );
+});
+
+test("auto playback keeps Radio when its helper is healthy or not local", async () => {
+  for (const state of ["ok", "missing"]) {
+    const { speaker } = makeSpeaker({
+      playback: "auto",
+      radioHelper: fakeHelper(state),
+    });
+    const used = stubRoutes(speaker);
+    const result = await speaker._play("/x.wav", 40);
+    assert.deepEqual(used, ["homepod-radio"], state);
+    assert.equal(result.via, "homepod-radio");
+  }
+});
+
+test("forced homepod-radio playback fails loudly when the helper is broken", async () => {
+  const { speaker } = makeSpeaker({
+    playback: "homepod-radio",
+    radioHelper: fakeHelper("failed"),
+  });
+  const used = stubRoutes(speaker);
+  await assert.rejects(speaker._play("/x.wav", 40), (err) => {
+    assert.equal(err.httpCode, 500);
+    assert.match(err.message, /nothing was played/);
+    return true;
+  });
+  assert.deepEqual(used, []);
+});
+
+test("health() reports the Radio stream helper state", async () => {
+  const { speaker } = makeSpeaker({
+    playback: "auto",
+    radioHelper: fakeHelper("failed"),
+  });
+  const status = await speaker.health();
+  assert.equal(status.status, "ok");
+  assert.equal(status.radio.playback, "auto");
+  assert.equal(status.radio.streamHelper, "failed");
+  assert.match(status.radio.detail, /event loop/);
+
+  const { speaker: direct } = makeSpeaker({ playback: "pyatv" });
+  assert.equal((await direct.health()).radio, undefined);
+});

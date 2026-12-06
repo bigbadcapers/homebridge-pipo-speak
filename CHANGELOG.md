@@ -6,6 +6,24 @@ project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+## [1.1.2] - 2026-12-06
+
+### Added
+
+- A HomePod Radio helper check: `python3 stream.py --help` against Radio's
+  installed helper at startup, every 10 minutes, and whenever the file changes.
+  `GET /healthz` reports it as `radio.streamHelper` (`ok`, `failed`, `missing`).
+- JSON `/speak` results include `route` (`homepod-radio`, `pyatv`, or
+  `warm pyatv`).
+
+### Fixed
+
+- Announcements no longer report success while nothing plays when Radio's
+  helper cannot start (seen 2026-10-24 to 2026-12-06 after a Radio upgrade
+  restored `asyncio.get_event_loop()`, which fails on Python 3.14). `auto`
+  playback now uses pyatv directly while the helper is broken, and forced
+  `homepod-radio` playback returns HTTP 500.
+
 ## [1.1.1] - 2026-10-11
 
 ### Fixed
